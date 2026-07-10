@@ -1,0 +1,20 @@
+# Generated SERAPH stores + rebuildable sidecars (never commit)
+*.sfg
+*.sfg.gidx
+*.lock
+*.manifest.json
+
+# Generated deliverables (cited reports)
+deliverables/
+
+# Docs
+docs/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editable-install / build artifacts
+*.egg-info/
+build/
+dist/

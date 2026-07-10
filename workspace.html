@@ -1,0 +1,560 @@
+<title>Agora — Research Commons</title>
+<style>
+  :root {
+    --ink:#0d1017; --ink-2:#12161f; --ink-3:#1a2130; --line:#262d3a;
+    --text:#e7ebf3; --dim:#8790a3; --faint:#59616f;
+    --gold:#e6b450; --gold-soft:#3a3220;
+    --refute:#f0555f; --converge:#46cf8f;
+    --a-impactor:#5cc8e0; --a-vulcanist:#b98cf0; --a-climatologist:#6ea8f0;
+    --a-synthesist:#e8ecf5; --a-default:#8790a3;
+    --source:#b8a97e; --source-soft:#2a2519;
+    --mono:ui-monospace,"Cascadia Code","Cascadia Mono","SF Mono",Menlo,Consolas,monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  * { box-sizing:border-box; }
+  html,body { height:100%; }
+  body {
+    margin:0; background:var(--ink); color:var(--text);
+    font-family:var(--mono); font-size:13px; line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+  }
+  .app { display:flex; flex-direction:column; height:100vh; min-height:100vh; }
+
+  .topbar {
+    display:flex; align-items:center; gap:22px;
+    padding:0 20px; height:58px; flex:0 0 58px;
+    border-bottom:1px solid var(--line); background:var(--ink-2);
+  }
+  .brand { display:flex; align-items:baseline; gap:10px; }
+  .brand b { font-weight:700; letter-spacing:.22em; font-size:15px; }
+  .brand span { color:var(--faint); font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; }
+  .meta { display:flex; gap:16px; color:var(--dim); font-size:11.5px; margin-left:2px; }
+  .meta b { color:var(--text); font-weight:600; font-variant-numeric:tabular-nums; }
+  .spacer { flex:1; }
+  .chip {
+    display:inline-flex; align-items:center; gap:7px;
+    padding:5px 11px; border:1px solid var(--line); border-radius:2px;
+    font-size:11px; color:var(--dim); background:#0f131b; white-space:nowrap;
+  }
+  .chip .dot { width:7px; height:7px; border-radius:50%; }
+  .chip b { color:var(--text); font-weight:600; }
+  .shield {
+    display:inline-flex; align-items:center; gap:7px;
+    padding:5px 11px; border:1px solid var(--gold-soft); border-radius:2px;
+    color:var(--gold); background:#171308; font-size:11px; cursor:default;
+  }
+  .shield svg { width:12px; height:12px; }
+  .toggle {
+    font-family:var(--mono); font-size:10.5px; letter-spacing:.06em; text-transform:uppercase;
+    display:inline-flex; align-items:center; gap:7px; padding:6px 11px; cursor:pointer;
+    border:1px solid var(--line); border-radius:2px; background:transparent; color:var(--dim);
+  }
+  .toggle[aria-pressed="true"] { color:var(--source); border-color:var(--source-soft); background:#16130b; }
+  .toggle .sw { width:9px; height:9px; border-radius:2px; background:var(--source); opacity:.5; }
+  .toggle[aria-pressed="true"] .sw { opacity:1; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:2px; overflow:hidden; }
+  .seg button {
+    font-family:var(--mono); font-size:10.5px; letter-spacing:.08em; text-transform:uppercase;
+    padding:6px 11px; background:transparent; color:var(--dim); border:0; cursor:pointer;
+  }
+  .seg button[aria-pressed="true"] { background:var(--ink-3); color:var(--text); }
+  .toggle:focus-visible, .seg button:focus-visible { outline:2px solid var(--gold); outline-offset:-2px; }
+
+  .stage { flex:1; display:flex; min-height:0; }
+  .canvas-wrap { position:relative; flex:1; min-width:0; overflow:hidden;
+    background:radial-gradient(1100px 700px at 42% 40%, #131a26 0%, var(--ink) 70%); }
+  #graph { display:block; width:100%; height:100%; }
+  #graph text { font-family:var(--mono); }
+  .legend {
+    position:absolute; left:16px; bottom:14px; display:flex; flex-direction:column; gap:6px;
+    padding:11px 13px; background:rgba(13,16,23,.72); border:1px solid var(--line);
+    border-radius:3px; backdrop-filter:blur(3px); font-size:10.5px; color:var(--dim);
+  }
+  .legend .row { display:flex; align-items:center; gap:8px; }
+  .legend .sw { width:9px; height:9px; border-radius:50%; }
+  .legend .sw.sq { border-radius:2px; }
+  .legend .edge-key { width:16px; height:0; border-top:2px solid; }
+  .hint { position:absolute; right:16px; bottom:14px; color:var(--faint); font-size:10.5px; }
+
+  .tip {
+    position:absolute; pointer-events:none; z-index:5; max-width:290px;
+    padding:8px 10px; background:#0b0e14; border:1px solid var(--line); border-radius:3px;
+    font-size:11px; color:var(--text); line-height:1.45; opacity:0; transition:opacity .12s;
+    box-shadow:0 8px 24px rgba(0,0,0,.5);
+  }
+  .tip .who { font-weight:600; margin-bottom:3px; }
+
+  .rail { flex:0 0 388px; width:388px; border-left:1px solid var(--line); background:var(--ink-2);
+    display:flex; flex-direction:column; min-height:0; }
+  .rail-scroll { overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:18px; }
+  .panel-h { display:flex; align-items:center; justify-content:space-between;
+    font-size:10.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--faint); margin-bottom:10px; }
+  .panel-h .count { color:var(--dim); font-variant-numeric:tabular-nums; }
+
+  .consult { display:flex; gap:8px; }
+  .consult input { flex:1; font-family:var(--mono); font-size:12.5px; color:var(--text);
+    background:#0f131b; border:1px solid var(--line); border-radius:2px; padding:9px 11px; }
+  .consult input::placeholder { color:var(--faint); }
+  .consult input:focus { outline:none; border-color:var(--gold); }
+  .consult button { font-family:var(--mono); font-size:11px; letter-spacing:.06em;
+    padding:0 14px; background:var(--gold); color:#1a1405; border:0; border-radius:2px; font-weight:600; cursor:pointer; }
+  .consult button:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
+  .working { margin-top:10px; display:flex; flex-direction:column; gap:1px; }
+  .working .wrow { display:flex; align-items:center; gap:9px; padding:7px 8px; border-radius:2px; cursor:pointer;
+    font-size:11.5px; color:var(--dim); }
+  .working .wrow:hover { background:var(--ink-3); color:var(--text); }
+  .working .wrow .sw { width:8px; height:8px; border-radius:50%; flex:0 0 8px; }
+  .muted-note { color:var(--faint); font-size:11px; }
+
+  .conflict { border:1px solid #3a2328; border-left:2px solid var(--refute); border-radius:3px;
+    background:#170f11; padding:11px 12px; margin-bottom:9px; }
+  .conflict .head { display:flex; align-items:center; gap:8px; font-size:11px; margin-bottom:8px; color:var(--text); }
+  .conflict .head .vs { color:var(--refute); font-weight:700; }
+  .conflict .who { font-weight:600; }
+  .conflict .claim { font-family:var(--sans); font-size:12px; line-height:1.5; color:var(--dim); margin:5px 0; }
+  .conflict .claim.counter { color:var(--text); }
+  .conflict .focus { margin-top:8px; font-family:var(--mono); font-size:10px; letter-spacing:.08em; text-transform:uppercase;
+    color:var(--refute); background:transparent; border:1px solid #3a2328; border-radius:2px; padding:5px 9px; cursor:pointer; }
+  .conflict .focus:hover { border-color:var(--refute); }
+
+  .inspector { border:1px solid var(--line); border-radius:3px; background:#0f131b; }
+  .inspector .ins-head { padding:12px 13px; border-bottom:1px solid var(--line); }
+  .inspector .agent-tag { display:inline-flex; align-items:center; gap:7px; font-size:11px; font-weight:600; }
+  .inspector .agent-tag .sw { width:9px; height:9px; border-radius:50%; }
+  .inspector .agent-tag .sw.sq { border-radius:2px; }
+  .inspector .id { color:var(--faint); font-size:10.5px; margin-top:5px; }
+  .inspector .claim { font-family:var(--sans); font-size:13.5px; line-height:1.6; padding:12px 13px; }
+  .inspector .claim.passage { font-size:12.5px; color:var(--dim); font-style:italic; }
+  .inspector .sub { padding:0 13px 13px; }
+  .inspector .sub-h { font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--faint); margin:6px 0 8px; }
+  .prov { display:flex; flex-direction:column; gap:6px; }
+  .prov .pnode { display:flex; gap:8px; align-items:flex-start; font-size:11.5px; color:var(--dim); }
+  .prov .pnode .sw { width:8px; height:8px; border-radius:50%; margin-top:5px; flex:0 0 8px; }
+  .rel-line { display:flex; align-items:center; gap:8px; font-size:11.5px; padding:6px 0; }
+  .rel-line .tag { font-size:9.5px; letter-spacing:.08em; text-transform:uppercase; padding:2px 6px; border-radius:2px; }
+  .rel-line .tag.refutes, .rel-line .tag.refuted-by { color:var(--refute); border:1px solid #3a2328; }
+
+  .ev-card { border:1px solid var(--source-soft); border-left:2px solid var(--source); border-radius:3px;
+    background:#16130b; padding:9px 11px; margin-bottom:7px; cursor:pointer; }
+  .ev-card:hover { border-color:var(--source); }
+  .ev-card .ev-src { font-size:10.5px; color:var(--source); margin-bottom:4px; }
+  .ev-card .ev-src .sec { color:var(--dim); }
+  .ev-card .ev-pass { font-family:var(--sans); font-size:11.5px; line-height:1.5; color:var(--dim); }
+
+  .empty { color:var(--faint); font-size:12px; padding:26px 14px; text-align:center; line-height:1.7; }
+  .empty b { color:var(--dim); display:block; margin-bottom:4px; font-weight:600; }
+  .live-note { font-size:11px; color:var(--dim); line-height:1.5; padding:14px; }
+  .live-note code { color:var(--gold); background:#171308; padding:1px 5px; border-radius:2px; font-size:10.5px; }
+
+  @media (max-width:900px){
+    .stage{ flex-direction:column; } .rail{ flex-basis:auto; width:100%; border-left:0; border-top:1px solid var(--line); }
+    .canvas-wrap{ min-height:340px; } .meta{ display:none; }
+  }
+  @media (prefers-reduced-motion:reduce){ * { transition:none !important; } }
+</style>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><b>AGORA</b><span>Research Commons</span></div>
+    <div class="meta">
+      <span><b id="m-beliefs">0</b> beliefs</span>
+      <span><b id="m-docs">0</b> sources</span>
+      <span><b id="m-conflicts">0</b> conflict</span>
+    </div>
+    <div class="spacer"></div>
+    <button class="toggle" id="src-toggle" aria-pressed="false" title="Show every cited source passage (otherwise sources appear only for the selected belief).">
+      <span class="sw"></span>Sources
+    </button>
+    <div class="chip" title="Are the contributors' beliefs settling toward agreement, or pulling apart?">
+      <span class="dot" id="temp-dot"></span><span id="temp-label">—</span><b id="temp-val"></b>
+    </div>
+    <div class="shield" title="The whole record is one tamper-evident file — its provenance chain re-verified with no altered records.">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+      Chain verified
+    </div>
+    <div class="seg" role="group" aria-label="Data source">
+      <button id="mode-demo" aria-pressed="true">Demo</button>
+      <button id="mode-live" aria-pressed="false">Live</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="canvas-wrap">
+      <svg id="graph" aria-label="Belief graph — nodes are beliefs by contributor, squares are cited source passages; lines trace derivation and citation; the red arc is a contradiction."></svg>
+      <div class="legend" id="legend"></div>
+      <div class="hint">drag to arrange · click a belief for its evidence</div>
+      <div class="tip" id="tip"></div>
+    </section>
+
+    <aside class="rail">
+      <div class="rail-scroll">
+        <div>
+          <div class="panel-h"><span>Consult the commons</span></div>
+          <form class="consult" id="consult-form">
+            <input id="consult-input" placeholder="what does the commons know about…" autocomplete="off" aria-label="Consult the commons">
+            <button type="submit">Ask</button>
+          </form>
+          <div class="working" id="working"></div>
+        </div>
+        <div>
+          <div class="panel-h"><span>Contradiction inbox</span><span class="count" id="inbox-count">0</span></div>
+          <div id="inbox"></div>
+        </div>
+        <div>
+          <div class="panel-h"><span>Inspector</span></div>
+          <div id="inspector"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---- real data from the report_demo commons: beliefs + evidence ----
+  const SEED = {
+    chain_valid: true,
+    temperature: { reading: "contested", coherence: 0.70 },
+    beliefs: [
+      { id:"b-impactor", agent:"impactor", confidence:1.0,
+        claim:"The Chicxulub asteroid impact was the primary trigger of the end-Cretaceous extinction." },
+      { id:"b-vulcanist", agent:"vulcanist", confidence:1.0,
+        claim:"Deccan Traps volcanism had already stressed the biosphere before the impact." },
+      { id:"b-counter", agent:"vulcanist", confidence:1.0,
+        claim:"Attributing the extinction to the asteroid alone is incomplete — the biosphere was volcanically primed." },
+      { id:"b-synth", agent:"synthesist", confidence:1.0,
+        claim:"The end-Cretaceous extinction is best explained as the Chicxulub impact acting as the proximate trigger on a biosphere already stressed by Deccan Traps volcanism — both forcings driving the same climate-collapse kill mechanism." },
+    ],
+    sources: [
+      { id:"src-schulte", doc_title:"Schulte et al. 2010", heading:"The iridium anomaly",
+        passage:"A thin, globally distributed layer of iridium-enriched clay marks the Cretaceous–Paleogene boundary at more than a hundred sites worldwide. Iridium is strongly depleted in Earth's crust but abundant in chondritic asteroids, so the sharp, globally synchronous enrichment is a chemical fingerprint of a single large extraterrestrial impact." },
+      { id:"src-schoene", doc_title:"Schoene et al. 2019", heading:"Eruption timing and degassing",
+        passage:"High-precision dating shows the Deccan Traps flood-basalt eruptions in India straddled the K–Pg boundary, with major pulses in the tens of thousands of years before and after it. The eruptions released large volumes of carbon dioxide and sulfur dioxide, driving climate swings and ocean acidification over hundreds of thousands of years." },
+    ],
+    edges: [
+      { from:"b-impactor",  to:"src-schulte", rel:"cites" },
+      { from:"b-vulcanist", to:"src-schoene", rel:"cites" },
+      { from:"b-counter",   to:"b-impactor",  rel:"refutes" },
+      { from:"b-synth",     to:"b-vulcanist", rel:"derived_from" },
+      { from:"b-synth",     to:"b-impactor",  rel:"derived_from" },
+      { from:"b-synth",     to:"src-schoene", rel:"cites" },
+      { from:"b-synth",     to:"src-schulte", rel:"cites" },
+    ],
+  };
+
+  const AGENT_COLOR = {  // hex — SVG attributes don't resolve CSS var()
+    impactor:"#5cc8e0", vulcanist:"#b98cf0", climatologist:"#6ea8f0", synthesist:"#e8ecf5",
+  };
+  const SOURCE_COLOR = "#b8a97e";
+  const colorFor = a => AGENT_COLOR[a] || "#8790a3";
+  const short = id => id.replace(/^(b|src)-/, "");
+
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const svg = document.getElementById("graph");
+  const tip = document.getElementById("tip");
+  let G=null, nodes=[], edges=[], byId={}, selected=null, filterQ="", showSources=false;
+
+  function citesFrom(id){ return edges.filter(e=>e.rel==="cites" && e.from===id).map(e=>byId[e.to]).filter(Boolean); }
+  function citedBy(id){ return edges.filter(e=>e.rel==="cites" && e.to===id).map(e=>byId[e.from]).filter(Boolean); }
+  function sourceVisible(n){
+    if(n.kind!=="source") return true;
+    if(showSources) return true;
+    return !!(selected && edges.some(e=>e.rel==="cites" && e.from===selected && e.to===n.id));
+  }
+
+  function ingest(data){
+    G=data; byId={};
+    nodes=[];
+    data.beliefs.forEach(b => { const n={...b, kind:"belief", x:0,y:0,vx:0,vy:0,deg:0}; byId[b.id]=n; nodes.push(n); });
+    (data.sources||[]).forEach(s => { const n={...s, kind:"source", agent:null, x:0,y:0,vx:0,vy:0,deg:0}; byId[s.id]=n; nodes.push(n); });
+    edges=(data.edges||[]).filter(e=>byId[e.from]&&byId[e.to]).map(e=>({...e}));
+    edges.forEach(e=>{ byId[e.from].deg++; byId[e.to].deg++; });
+    const W=svg.clientWidth||900, H=svg.clientHeight||600, cx=W/2, cy=H/2, R=Math.min(W,H)*0.27;
+    nodes.forEach((n,i)=>{ const a=(i/nodes.length)*Math.PI*2 - Math.PI/2;
+      n.x=cx+Math.cos(a)*R; n.y=cy+Math.sin(a)*R;
+      n.r = n.kind==="source" ? 6 : 9 + (edges.filter(e=>e.to===n.id&&e.rel==="derived_from").length)*4; });
+    renderMeta(); renderLegend(); renderInbox(); renderInspector(null); renderWorking([]);
+    layout(); draw();
+  }
+
+  function layout(){
+    const W=svg.clientWidth||900, H=svg.clientHeight||600, cx=W/2, cy=H/2;
+    const reduce=matchMedia("(prefers-reduced-motion:reduce)").matches;
+    let alpha=1, ticks=0;
+    function step(){
+      for(let i=0;i<nodes.length;i++) for(let j=i+1;j<nodes.length;j++){
+        const a=nodes[i], b=nodes[j]; let dx=a.x-b.x, dy=a.y-b.y; let d2=dx*dx+dy*dy||0.01;
+        const f=24000/d2, d=Math.sqrt(d2), ux=dx/d, uy=dy/d;
+        a.vx+=ux*f*0.02; a.vy+=uy*f*0.02; b.vx-=ux*f*0.02; b.vy-=uy*f*0.02;
+      }
+      for(const e of edges){
+        const a=byId[e.from], b=byId[e.to]; let dx=b.x-a.x, dy=b.y-a.y; const d=Math.hypot(dx,dy)||0.01;
+        const rest = e.rel==="refutes"?230 : e.rel==="cites"?95 : 160; const f=(d-rest)*0.012, ux=dx/d, uy=dy/d;
+        a.vx+=ux*f; a.vy+=uy*f; b.vx-=ux*f; b.vy-=uy*f;
+      }
+      for(const n of nodes){
+        if(n.pinned){ n.vx=0; n.vy=0; continue; }
+        n.vx+=(cx-n.x)*0.004; n.vy+=(cy-n.y)*0.004;
+        n.vx*=0.86; n.vy*=0.86; n.x+=n.vx*alpha; n.y+=n.vy*alpha;
+        n.x=Math.max(n.r+30,Math.min(W-n.r-30,n.x)); n.y=Math.max(n.r+24,Math.min(H-n.r-24,n.y));
+      }
+      alpha*=0.985; ticks++;
+    }
+    if(reduce){ for(let k=0;k<320;k++) step(); draw(); return; }
+    (function anim(){ for(let k=0;k<3;k++) step(); draw(); if(ticks<260&&alpha>0.02) requestAnimationFrame(anim); })();
+  }
+
+  function edgePath(a,b){
+    const mx=(a.x+b.x)/2, my=(a.y+b.y)/2, dx=b.x-a.x, dy=b.y-a.y, nx=-dy, ny=dx, L=Math.hypot(dx,dy)||1, bend=0.12;
+    return `M ${a.x} ${a.y} Q ${mx+nx/L*L*bend} ${my+ny/L*L*bend} ${b.x} ${b.y}`;
+  }
+  function draw(){
+    while(svg.firstChild) svg.removeChild(svg.firstChild);
+    const defs=document.createElementNS(SVGNS,"defs");
+    defs.innerHTML=`<marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#4a5566"/></marker>
+       <marker id="ah-r" markerWidth="10" markerHeight="10" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#f0555f"/></marker>`;
+    svg.appendChild(defs);
+
+    const gE=document.createElementNS(SVGNS,"g");
+    for(const e of edges){
+      const a=byId[e.from], b=byId[e.to];
+      if(e.rel==="cites" && !sourceVisible(b)) continue;   // hide citation unless the source shows
+      const path=document.createElementNS(SVGNS,"path");
+      path.setAttribute("d",edgePath(a,b)); path.setAttribute("fill","none");
+      const dim = selected && selected!==a.id && selected!==b.id ? 0.28 : 1;
+      if(e.rel==="refutes"){
+        path.setAttribute("stroke","#f0555f"); path.setAttribute("stroke-width","2.2");
+        path.setAttribute("marker-end","url(#ah-r)"); path.setAttribute("opacity",0.9*dim);
+        path.setAttribute("stroke-dasharray","1 7"); path.setAttribute("stroke-linecap","round");
+        if(!matchMedia("(prefers-reduced-motion:reduce)").matches){
+          const an=document.createElementNS(SVGNS,"animate");
+          an.setAttribute("attributeName","stroke-dashoffset"); an.setAttribute("from","0"); an.setAttribute("to","-16");
+          an.setAttribute("dur","0.9s"); an.setAttribute("repeatCount","indefinite"); path.appendChild(an);
+        }
+      } else if(e.rel==="cites"){
+        path.setAttribute("stroke",SOURCE_COLOR); path.setAttribute("stroke-width","1.2");
+        path.setAttribute("opacity",0.55*dim); path.setAttribute("stroke-dasharray","2 4");
+      } else {
+        path.setAttribute("stroke","#3a4353"); path.setAttribute("stroke-width","1.4");
+        path.setAttribute("marker-end","url(#ah)"); path.setAttribute("opacity",0.9*dim);
+      }
+      gE.appendChild(path);
+    }
+    svg.appendChild(gE);
+
+    const gN=document.createElementNS(SVGNS,"g");
+    for(const n of nodes){
+      if(n.kind==="source" && !sourceVisible(n)) continue;
+      const g=document.createElementNS(SVGNS,"g");
+      g.setAttribute("transform",`translate(${n.x},${n.y})`); g.style.cursor="grab";
+      const dim = selected && selected!==n.id ? 0.34 : (filterQ && n.kind==="belief" && !matchClaim(n) ? 0.22 : 1);
+      if(n.kind==="source"){
+        const rect=document.createElementNS(SVGNS,"rect");
+        const s=n.r*1.7; rect.setAttribute("x",-s); rect.setAttribute("y",-s); rect.setAttribute("width",s*2); rect.setAttribute("height",s*2);
+        rect.setAttribute("rx","2"); rect.setAttribute("fill",SOURCE_COLOR); rect.setAttribute("opacity",0.85*dim);
+        rect.setAttribute("stroke", n.id===selected?"#fff":"#0d1017"); rect.setAttribute("stroke-width",1.3);
+        const lab=document.createElementNS(SVGNS,"text");
+        lab.textContent=n.doc_title.split(" ")[0]; lab.setAttribute("y",s+13); lab.setAttribute("text-anchor","middle");
+        lab.setAttribute("fill",SOURCE_COLOR); lab.setAttribute("font-size","9.5"); lab.setAttribute("opacity",dim);
+        g.appendChild(rect); g.appendChild(lab);
+      } else {
+        const col=colorFor(n.agent);
+        const halo=document.createElementNS(SVGNS,"circle");
+        halo.setAttribute("r",n.r+6); halo.setAttribute("fill",col); halo.setAttribute("opacity",0.10*dim);
+        const c=document.createElementNS(SVGNS,"circle");
+        c.setAttribute("r",n.r); c.setAttribute("fill",col); c.setAttribute("opacity",dim);
+        c.setAttribute("stroke", n.id===selected?"#fff":"#0d1017"); c.setAttribute("stroke-width", n.id===selected?2:1.5);
+        const lab=document.createElementNS(SVGNS,"text");
+        lab.textContent=n.agent; lab.setAttribute("y",n.r+14); lab.setAttribute("text-anchor","middle");
+        lab.setAttribute("fill", n.id===selected?"#e7ebf3":"#8790a3"); lab.setAttribute("font-size","10.5"); lab.setAttribute("opacity",dim);
+        g.appendChild(halo); g.appendChild(c); g.appendChild(lab);
+      }
+      attach(g,n); gN.appendChild(g);
+    }
+    svg.appendChild(gN);
+  }
+
+  function matchClaim(n){ return !filterQ || (n.claim||"").toLowerCase().includes(filterQ) || (n.agent||"").includes(filterQ); }
+
+  function attach(g,n){
+    let dragging=false, moved=false, sx,sy;
+    g.addEventListener("pointerdown",ev=>{ dragging=true; moved=false; sx=ev.clientX; sy=ev.clientY; n.pinned=true; g.setPointerCapture(ev.pointerId); g.style.cursor="grabbing"; });
+    g.addEventListener("pointermove",ev=>{ if(!dragging) return; const r=svg.getBoundingClientRect();
+      n.x=ev.clientX-r.left; n.y=ev.clientY-r.top; if(Math.hypot(ev.clientX-sx,ev.clientY-sy)>3) moved=true; draw(); });
+    g.addEventListener("pointerup",()=>{ dragging=false; g.style.cursor="grab"; if(!moved) select(n.id); setTimeout(()=>{n.pinned=false;},1200); });
+    g.addEventListener("pointerenter",ev=>showTip(n,ev));
+    g.addEventListener("pointerleave",()=>{ tip.style.opacity=0; });
+    g.addEventListener("pointermove",ev=>{ if(tip.style.opacity==="1") posTip(ev); });
+  }
+  function showTip(n,ev){
+    if(n.kind==="source") tip.innerHTML=`<div class="who" style="color:${SOURCE_COLOR}">${n.doc_title} · ${n.heading}</div>${n.passage.slice(0,150)}…`;
+    else tip.innerHTML=`<div class="who" style="color:${colorFor(n.agent)}">${n.agent}</div>${n.claim.slice(0,150)}${n.claim.length>150?"…":""}`;
+    tip.style.opacity=1; posTip(ev);
+  }
+  function posTip(ev){ const r=svg.getBoundingClientRect(); let x=ev.clientX-r.left+14, y=ev.clientY-r.top+14;
+    if(x+300>r.width) x=ev.clientX-r.left-300; tip.style.left=x+"px"; tip.style.top=y+"px"; }
+
+  function select(id){ selected=(selected===id?null:id); draw(); renderInspector(selected?byId[selected]:null); }
+
+  function renderMeta(){
+    document.getElementById("m-beliefs").textContent=G.beliefs.length;
+    document.getElementById("m-docs").textContent=new Set((G.sources||[]).map(s=>s.doc_title)).size;
+    const nconf=G.edges.filter(e=>e.rel==="refutes").length;
+    document.getElementById("m-conflicts").textContent=nconf;
+    document.querySelector(".meta span:last-child").childNodes[1].textContent = nconf===1?" conflict":" conflicts";
+    const t=G.temperature||{reading:"—",coherence:null};
+    const col=t.reading==="converging"?"var(--converge)":t.reading==="fragmenting"?"var(--refute)":"var(--gold)";
+    document.getElementById("temp-dot").style.background=col;
+    document.getElementById("temp-label").textContent=t.reading;
+    document.getElementById("temp-val").textContent=t.coherence!=null?t.coherence.toFixed(2):"";
+    document.querySelector(".shield").style.display=G.chain_valid?"":"none";
+  }
+  function renderLegend(){
+    const L=document.getElementById("legend"); L.innerHTML="";
+    for(const a of [...new Set(G.beliefs.map(b=>b.agent))]){
+      const row=document.createElement("div"); row.className="row";
+      row.innerHTML=`<span class="sw" style="background:${colorFor(a)}"></span>${a}`; L.appendChild(row); }
+    const s=document.createElement("div"); s.className="row"; s.style.marginTop="4px";
+    s.innerHTML=`<span class="sw sq" style="background:${SOURCE_COLOR}"></span>source passage`; L.appendChild(s);
+    const d1=document.createElement("div"); d1.className="row";
+    d1.innerHTML=`<span class="edge-key" style="border-color:#3a4353"></span>derives from`; L.appendChild(d1);
+    const d3=document.createElement("div"); d3.className="row";
+    d3.innerHTML=`<span class="edge-key" style="border-color:${SOURCE_COLOR}"></span>cites (evidence)`; L.appendChild(d3);
+    const d2=document.createElement("div"); d2.className="row";
+    d2.innerHTML=`<span class="edge-key" style="border-color:#f0555f"></span>refutes`; L.appendChild(d2);
+  }
+  function renderInbox(){
+    const box=document.getElementById("inbox"); const dis=deriveDisagreements();
+    document.getElementById("inbox-count").textContent=dis.length;
+    if(!dis.length){ box.innerHTML=`<div class="muted-note">No open conflicts — the commons is internally consistent.</div>`; return; }
+    box.innerHTML="";
+    for(const d of dis){
+      const el=document.createElement("div"); el.className="conflict";
+      el.innerHTML=`<div class="head"><span class="who" style="color:${colorFor(d.by)}">${d.by}</span>
+          <span class="vs">refutes</span><span class="who" style="color:${colorFor(d.target)}">${d.target}</span></div>
+        <div class="claim counter">“${d.counterClaim}”</div>
+        <div class="claim">contests: “${d.targetClaim}”</div>
+        <button class="focus">Focus on canvas</button>`;
+      el.querySelector(".focus").addEventListener("click",()=>{ selected=d.targetId; draw(); renderInspector(byId[d.targetId]); });
+      box.appendChild(el);
+    }
+  }
+  function deriveDisagreements(){
+    return edges.filter(e=>e.rel==="refutes").map(e=>{ const a=byId[e.from], b=byId[e.to];
+      return { by:a.agent, target:b.agent, counterClaim:a.claim, targetClaim:b.claim, targetId:b.id }; });
+  }
+  function renderWorking(list){
+    const w=document.getElementById("working");
+    if(!filterQ){ w.innerHTML=""; return; }
+    if(!list.length){ w.innerHTML=`<div class="muted-note">Nothing in the commons matches “${filterQ}”.</div>`; return; }
+    w.innerHTML="";
+    for(const n of list){ const r=document.createElement("div"); r.className="wrow";
+      r.innerHTML=`<span class="sw" style="background:${colorFor(n.agent)}"></span>${n.agent}: ${n.claim.slice(0,52)}…`;
+      r.addEventListener("click",()=>select(n.id)); w.appendChild(r); }
+  }
+
+  function renderInspector(n){
+    const box=document.getElementById("inspector");
+    if(!n){ box.className="empty"; box.innerHTML=`<b>Select a belief</b>Click a node to see its claim, what it derives from, what contests it, and the evidence it cites.`; return; }
+    box.className="inspector";
+    if(n.kind==="source"){
+      const backers=citedBy(n.id);
+      box.innerHTML=`<div class="ins-head">
+          <span class="agent-tag" style="color:${SOURCE_COLOR}"><span class="sw sq" style="background:${SOURCE_COLOR}"></span>${n.doc_title}</span>
+          <div class="id">source passage · ${n.heading}</div></div>
+        <div class="claim passage">“${n.passage}”</div>
+        <div class="sub"><div class="sub-h">Backs ${backers.length} claim${backers.length===1?"":"s"}</div>
+          ${backers.map(b=>`<div class="rel-line"><span style="color:${colorFor(b.agent)}">${b.agent}</span> — ${b.claim.slice(0,64)}…</div>`).join("")}</div>`;
+      return;
+    }
+    const derivedFrom=edges.filter(e=>e.from===n.id&&e.rel==="derived_from").map(e=>byId[e.to]);
+    const refutes=edges.filter(e=>e.from===n.id&&e.rel==="refutes").map(e=>byId[e.to]);
+    const refutedBy=edges.filter(e=>e.to===n.id&&e.rel==="refutes").map(e=>byId[e.from]);
+    const cited=citesFrom(n.id);
+    let html=`<div class="ins-head">
+        <span class="agent-tag" style="color:${colorFor(n.agent)}"><span class="sw" style="background:${colorFor(n.agent)}"></span>${n.agent}</span>
+        <div class="id">${short(n.id)} · confidence ${n.confidence.toFixed(2)}</div></div>
+      <div class="claim">${n.claim}</div>`;
+    if(derivedFrom.length){
+      html+=`<div class="sub"><div class="sub-h">Traces to</div><div class="prov">`;
+      for(const d of derivedFrom) html+=`<div class="pnode"><span class="sw" style="background:${colorFor(d.agent)}"></span><div><b style="color:${colorFor(d.agent)}">${d.agent}</b> — ${d.claim.slice(0,100)}…</div></div>`;
+      html+=`</div></div>`;
+    }
+    if(cited.length){
+      html+=`<div class="sub"><div class="sub-h">Evidence</div>`;
+      for(const s of cited) html+=`<div class="ev-card" data-id="${s.id}">
+          <div class="ev-src">${s.doc_title} <span class="sec">· ${s.heading}</span></div>
+          <div class="ev-pass">“${s.passage.slice(0,150)}…”</div></div>`;
+      html+=`</div>`;
+    }
+    if(refutes.length||refutedBy.length){
+      html+=`<div class="sub"><div class="sub-h">Contested</div>`;
+      for(const r of refutes) html+=`<div class="rel-line"><span class="tag refutes">refutes</span><span style="color:${colorFor(r.agent)}">${r.agent}</span></div>`;
+      for(const r of refutedBy) html+=`<div class="rel-line"><span class="tag refuted-by">refuted by</span><span style="color:${colorFor(r.agent)}">${r.agent}</span></div>`;
+      html+=`</div>`;
+    }
+    box.innerHTML=html;
+    box.querySelectorAll(".ev-card").forEach(el=>el.addEventListener("click",()=>select(el.dataset.id)));
+  }
+
+  document.getElementById("consult-form").addEventListener("submit",ev=>{
+    ev.preventDefault(); filterQ=document.getElementById("consult-input").value.trim().toLowerCase();
+    const list=filterQ?nodes.filter(n=>n.kind==="belief"&&matchClaim(n)).sort((a,b)=>b.deg-a.deg):[];
+    renderWorking(list); draw();
+  });
+
+  const srcToggle=document.getElementById("src-toggle");
+  srcToggle.addEventListener("click",()=>{ showSources=!showSources; srcToggle.setAttribute("aria-pressed",showSources); draw(); });
+
+  const bDemo=document.getElementById("mode-demo"), bLive=document.getElementById("mode-live");
+  bDemo.addEventListener("click",()=>{ setMode("demo"); ingest(SEED); });
+  bLive.addEventListener("click",()=>setMode("live"));
+  function setMode(m){ bDemo.setAttribute("aria-pressed",m==="demo"); bLive.setAttribute("aria-pressed",m==="live"); if(m==="live") showLive(); }
+
+  async function fetchGraph(base, store){
+    const root = base.replace(/\/+$/,"");
+    const url = `${root}/api/v1/stores/${encodeURIComponent(store)}/agora/graph`;
+    const r = await fetch(url, { headers:{ "Accept":"application/json" } });
+    if(!r.ok) throw new Error(`HTTP ${r.status} from /agora/graph`);
+    const g = await r.json();
+    return { chain_valid: g.chain_valid !== false,
+             beliefs: g.beliefs||[], sources: g.sources||[], edges: g.edges||[] };
+  }
+  const IN = `flex:1;font-family:var(--mono);font-size:12px;color:var(--text);background:#0f131b;border:1px solid var(--line);border-radius:2px;padding:8px 10px`;
+  function showLive(){
+    const box=document.getElementById("inspector"); box.className="inspector"; box.style.padding="14px";
+    box.innerHTML=`<div class="live-note" style="padding:0">
+      <b style="color:var(--text)">Connect to a commons</b> — a running seraph-protocol sidecar.
+      <div style="display:flex;flex-direction:column;gap:8px;margin:12px 0">
+        <input id="live-base" value="http://127.0.0.1:8765" spellcheck="false" style="${IN}" aria-label="Sidecar base URL">
+        <input id="live-store" value="report_demo" spellcheck="false" style="${IN}" aria-label="Store name">
+        <button id="live-connect" style="font-family:var(--mono);font-size:11px;letter-spacing:.06em;padding:8px;background:var(--gold);color:#1a1405;border:0;border-radius:2px;font-weight:600;cursor:pointer">Connect</button>
+        <div id="live-status" style="font-size:11px;color:var(--faint);min-height:16px"></div>
+      </div>
+      Reads the commons over <code>/agora/graph</code>; the belief field, contradiction inbox,
+      and evidence render from live data. Start the sidecar with <code>--admin</code> and
+      <code>SERAPH_KB_SERVICE_NO_AUTH=1</code>.</div>`;
+    document.getElementById("live-connect").addEventListener("click", async () => {
+      const base=document.getElementById("live-base").value.trim();
+      const store=document.getElementById("live-store").value.trim();
+      const st=document.getElementById("live-status");
+      st.textContent="connecting…"; st.style.color="var(--dim)";
+      try{
+        const data=await fetchGraph(base, store);
+        if(!data.beliefs.length){ st.textContent="connected, but the commons has no beliefs yet."; st.style.color="var(--gold)"; return; }
+        ingest(data);
+        st.textContent=`connected · ${data.beliefs.length} beliefs, ${data.sources.length} sources`;
+        st.style.color="var(--converge)";
+      }catch(e){
+        st.textContent=`couldn't connect: ${e.message}. Is the sidecar running (--admin, no-auth, CORS open)?`;
+        st.style.color="var(--refute)";
+      }
+    });
+  }
+
+  addEventListener("resize",()=>{ if(G) draw(); });
+  ingest(SEED);
+})();
+</script>
