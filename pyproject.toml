@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "Agora — research reinforcement memory over SERAPH: attributed, contradiction-aware, evidence-cited belief memory for AI systems."
 requires-python = ">=3.11"
 dependencies = [
-    "seraph-db-onnx>=0.2.5",   # the engine wheel (GPU/ONNX)
+    # The SERAPH engine wheel (GPU/ONNX), from the SERAPH GitHub Release.
+    "seraph-db-onnx>=0.5.2",
     # ingest pipeline + manifest live under agora/ingest/ — no extra deps
     # (keeps Agora a single self-contained project).
 ]
@@ -20,7 +21,8 @@ mcp = ["mcp>=1.0"]             # agora.mcp server
 agora-mcp = "agora.mcp.server:main"
 
 # Package layout: agora/ (core + gardener), agora.mcp (server), agora.ingest
-# (vendored pipeline/manifest/chunker/preprocess). The *_sim.py test scripts,
-# cli.py, recap.py, dump_graph.py stay as dev scripts (not installed).
+# (pipeline/manifest/chunker/preprocess). sims/ and tests/ hold the deterministic
+# proofs, examples/ a demo, scripts/ two inspection tools, and cli.py is the
+# cross-process CLI. None of those are installed.
 [tool.setuptools]
 packages = ["agora", "agora.mcp", "agora.ingest"]

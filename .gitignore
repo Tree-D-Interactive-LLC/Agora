@@ -1,6 +1,5 @@
-# Generated SERAPH stores + rebuildable sidecars (never commit)
+# Generated SERAPH stores + sidecars (never commit)
 *.sfg
-*.sfg.gidx
 *.lock
 *.manifest.json
 
@@ -18,3 +17,7 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+
+# Ours, not shipped: debate commons and reports, local tool config
+debates/
+.mcp.json

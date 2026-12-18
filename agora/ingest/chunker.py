@@ -42,7 +42,8 @@ class Chunk:
     ----------
     content : str
         The chunk text. Heading line(s) prefix is included verbatim from
-        the source so that the embedded text carries section context.
+        the source so the chunk carries its section context; the encoder is
+        given `embedding_text(content)`, the same words without the markup.
     heading_path : list[str]
         The hierarchy of headings under which this chunk lives, from
         H1 down. Empty if the chunk is from un-sectioned content.
@@ -63,6 +64,63 @@ class Chunk:
     chunk_index: int = 0
     token_count: int = 0
     metadata: dict[str, Any] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# Text for the encoder: natural language only
+# ---------------------------------------------------------------------------
+
+_FENCE = re.compile(r"^\s*(```|~~~)")
+_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+_HRULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
+_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
+_LIST_MARK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")
+_QUOTE_MARK = re.compile(r"^\s*(?:>\s?)+")
+_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_HTML_TAG = re.compile(r"</?[A-Za-z][^>]*>")
+_EMPHASIS = re.compile(r"(\*{1,3}|~~|`+)")
+
+
+def embedding_text(content: str) -> str:
+    """The text of a chunk as the encoder should see it: its words, without
+    the markup.
+
+    A chunk is stored verbatim (headings, fences, tables and all) so it can be
+    quoted and re-rendered. It is not embedded verbatim. A semantic model
+    scores formatting as content, so chunks that share structure look alike
+    whatever they say, which raises the store's background similarity and
+    blurs every threshold scaled against it. Headings are kept as words — the
+    section a passage sits under is context a reader would use — and only the
+    markers are dropped: heading hashes, list and quote markers, code fences,
+    table pipes and rules, link targets, HTML tags, emphasis characters.
+
+    Content that is not prose to begin with (a stack trace, a diff) stays what
+    it is; this removes markup, it does not paraphrase. Falls back to the
+    original text if nothing is left.
+    """
+    lines = []
+    for raw in content.splitlines():
+        if _FENCE.match(raw) or _TABLE_RULE.match(raw) or _HRULE.match(raw):
+            continue
+        m = _HEADING.match(raw)
+        if m:
+            head = m.group(1).strip()
+            if head:
+                lines.append(head if head[-1] in ".:!?" else head + ".")
+            continue
+        line = _QUOTE_MARK.sub("", raw)
+        line = _LIST_MARK.sub("", line)
+        line = _IMAGE.sub(r"\1", line)
+        line = _LINK.sub(r"\1", line)
+        line = _HTML_TAG.sub(" ", line)
+        line = _EMPHASIS.sub("", line)
+        if "|" in line:
+            line = line.replace("|", " ")
+        line = " ".join(line.split())
+        if line:
+            lines.append(line)
+    return " ".join(lines) or content
 
 
 # ---------------------------------------------------------------------------

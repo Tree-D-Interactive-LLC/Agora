@@ -81,11 +81,12 @@ encoder). The ingest pipeline for sources is **vendored in** (`agora/ingest/`), 
 there's nothing else to install. From a clone of this repo:
 
 ```bash
+pip install seraph_db_onnx-0.5.2-cp38-abi3-<platform>.whl   # from the SERAPH GitHub Release
 pip install -e .          # installs agora (core + gardener + agora.mcp)
 ```
 
-This pulls `seraph-db-onnx` from PyPI and registers the `agora-mcp` console
-script. The engine wheel uses an ONNX-CUDA encoder, so a CUDA-capable GPU with
+Agora needs SERAPH 0.5.2 or later; the engine wheel is installed from the SERAPH
+GitHub Release. The second command registers the `agora-mcp` console script. The engine wheel uses an ONNX-CUDA encoder, so a CUDA-capable GPU with
 `onnxruntime-gpu` is expected.
 
 ## Quickstart (Python)
@@ -138,11 +139,13 @@ that stamps its id on writes.
 
 | Method | Kind | Purpose |
 |--------|------|---------|
-| `assert_belief(claim, derived_from=, cites=, refutes=, supports=, confidence=)` | write | Commit a finding; returns id + collisions. |
-| `ingest_source(content, title=, uri=)` | write | Bring a document in as citable `source` chunks. |
+| `assert_belief(claim, derived_from=, cites=, refutes=, supports=, confidence=, occurred_at=)` | write | Commit a finding; returns id + collisions. |
+| `ingest_source(content, title=, uri=, occurred_at=)` | write | Bring a document in as citable `source` chunks. |
 | `cite(belief_id, chunk_id, strength=)` | write | Attach evidence to an existing belief. |
-| `consult(context, k=, tau=)` | read | Beliefs near a subproblem (never raw chunks). |
-| `evidence_for(claim, k=)` | read | Source passages that could back a claim. |
+| `consult(context, k=, tau=, as_of=, since=, occurred=)` | read | Beliefs near a subproblem (never raw chunks), now or as the commons stood at a moment. |
+| `evidence_for(claim, k=, as_of=)` | read | Source passages that could back a claim. |
+| `backstory(context, k=)` | read | What the commons holds about a subject, oldest first, retired beliefs included. |
+| `routes(a, b)` | read | The ways the record runs forward from one item to another, each with the item it goes through. |
 | `why(belief_id)` | read | Provenance tree → beliefs + cited passages. |
 | `disagreements()` | read | Open, judged conflicts (the inbox). |
 | `challenges(belief_id)` | read | Collisions + refutations touching one belief. |
@@ -167,30 +170,48 @@ can call mid-task. Run one server per agent so each stamps its own id:
 ```bash
 agora-mcp --store research.sfg --agent researcher
 # or: python -m agora.mcp.server --store research.sfg --agent researcher
+
+# both surfaces, one process:
+agora-mcp --store research.sfg --agent researcher --serve 8765
 ```
 
-13 tools: `assert_belief` · `ingest_source` · `cite` · `consult` ·
-`find_evidence` · `why` · `disagreements` · `temperature` · `report` · `verify`
-· `tend` · `retire` · `resolve`. The server's instructions teach the workflow
+15 tools: `assert_belief` · `ingest_source` · `cite` · `consult` · `backstory` ·
+`routes` · `find_evidence` · `why` · `disagreements` · `temperature` · `report` ·
+`verify` · `tend` · `retire` · `resolve`. The server's instructions teach the workflow
 (consult before re-deriving; cite evidence; refute rather than overwrite), so an
 agent learns to use it from the tool descriptions alone.
 
-### 3. REST + Workspace — `workspace.html` + a SERAPH protocol server (the human surface)
+### 3. Workspace — `workspace.html`, served by the MCP server (the human surface)
 
-The bundled **`workspace.html`** talks to a SERAPH protocol server (a separate
-companion component) that exposes the Agora vocabulary as HTTP routes under
-`/api/v1/stores/{store}/agora/…`:
+Pass `--serve` and the agent surface also brings up the human one, **in the same
+process, over the same open store**:
 
-```
-POST assert · consult · temperature · sources
-GET  graph · disagreements · documents · stale
-GET  beliefs/{id}/why · beliefs/{id}/challenges · beliefs/{id}/evidence · beliefs/{id}/report
-POST beliefs/{id}/cite
-GET  sources/{chunk_id}/backing
+```bash
+agora-mcp --store research.sfg --agent researcher --serve 8765
 ```
 
-Writes are admin-gated. With a protocol server running against your commons, open
-the workspace and hit **Live** to connect to it.
+Then open **`http://127.0.0.1:8765`** in a browser. The workspace is served
+from there with its Connect panel already pointed at this commons — hit
+**Live** → **Connect**. Nothing to launch, no `file://`, no store name to
+retype.
+
+```
+GET /                                    → the workspace, pre-wired
+GET /api/v1/stores/{store}/agora/graph   → the attributed graph + chain status
+GET /health                              → liveness + store name
+```
+
+**One process must own the `.sfg`.** Two processes opening the same commons —
+an MCP server plus a standalone sidecar — will contend on the store and the
+GPU encoder; we wedged a server for 20 minutes that way and lost a graph-index
+flush. `--serve` exists so that can't happen: the HTTP surface is a thread
+sharing the MCP server's store handle and write lock. It is **read-only by
+construction** (no write route), so the page can never mutate an attributed
+record — writes go through MCP, where they carry an agent id.
+
+Localhost-only by default; `--serve-host` widens it if you really mean to.
+A SERAPH protocol server can still host the commons for richer REST routes,
+but don't run one against a `.sfg` an MCP server already holds.
 
 **`workspace.html`** is a 2D research instrument: a consult bar, a **query-scoped**
 belief field (authorship-colored nodes, typed edges, contradictions as a red
@@ -227,9 +248,25 @@ mechanics lets you drive it well:
   `consult` results — only as the passages beliefs cite. Cite with real chunk
   ids from `ingest_source`/`evidence_for` so `why()` and `report()` bottom out at
   quotable text.
-- **`tau` is the reach dial.** Higher tau = tighter, fewer results; lower = wider.
-  Defaults (consult ~0.45) suit research-scale stores; widen if a small commons
-  under-fills.
+- **`tau` is a relevance bar, relative to the store.** Higher tau = tighter, fewer
+  results; lower = wider. Every tau (consult ~0.45, collision 0.60, evidence
+  0.50) is written for a store whose background similarity is 0.5 and rescaled
+  to the commons' own background (`resolve_tau`), which moves with its content,
+  so the same number means the same thing on a small commons and a large one.
+- **Every read takes time.** `consult(as_of=T)` reads the commons as it stood at
+  T — what was believed then, including beliefs retired since. `since=T` returns
+  only what was written from T on. A belief or a source may state when its content
+  happened (`occurred_at`), separately from when it was written, and an
+  `occurred=(after, before)` window reads by that. Times are aware datetimes,
+  ISO-8601 strings with an offset, or epoch microseconds.
+- **The record reads back as a record.** `backstory(subject)` returns what the
+  commons holds about a subject oldest first, retired beliefs included, and
+  `routes(a, b)` returns the distinct ways the record runs forward from one item
+  to another, each with the item it goes through. They follow what each item
+  attached to when it was written; `why` follows the derivation that was declared.
+- **Only prose is embedded.** Source chunks are stored verbatim and encoded
+  without their markup, so documents that share formatting do not look alike
+  for that reason.
 - **Tend periodically.** Run the gardener on a cadence (or wire `tend` into an
   agent loop). Re-ingesting a revised document auto-supersedes its old chunks, so
   beliefs resting on outdated evidence surface in `stale_citations` on their own —
@@ -246,22 +283,24 @@ mechanics lets you drive it well:
 | `agora/core.py` | The layer — `AgoraOps` (verbs on an open store), `Agora` (owns a store), `Agent` (bound id), dataclasses. |
 | `agora/gardener.py` | `Gardener` — maintenance survey, "State of the Commons" report, `retire`/`resolve`. |
 | `agora/ingest/` | Vendored ingest pipeline (chunk → hash → commit) with self-driving staleness — the sources tier, no external dependency. |
-| `agora/mcp/` | The MCP server (13 tools) + its README. |
+| `agora/mcp/` | The MCP server (15 tools) + its README. |
+| `agora/workspace.py` | The workspace read API, served in-process by `--serve` (stdlib only). |
 | `workspace.html` | The 2D research workspace (human surface). |
 | `cli.py` | Cross-process CLI (lock-serialized writes) for independent agent processes on one commons. |
-| `*_sim.py` / `test_mcp.py` | Deterministic proofs: `swarm_sim` (coordination), `sources_sim` (evidence), `gardener_sim` (maintenance), `stale_selfdrive_sim` (self-driving staleness), `test_mcp` (tool surface). |
+| `sims/` | Deterministic proofs: `swarm_sim` (coordination), `sources_sim` (evidence), `gardener_sim` (maintenance), `stale_selfdrive_sim` (self-driving staleness), `time_sim` (as-of, since and event-time reads). |
+| `tests/` | `test_mcp` — the MCP tool surface. |
+| `examples/` | `report_demo` — builds a commons from two sources and renders a cited memo. |
+| `scripts/` | `recap` (render a commons' collaboration record) and `dump_graph` (a commons as JSON for the workspace). |
 
 ## Status & scope
 
-- **Attribution is by metadata** (`agent` field) — queryable, not
-  watermark-folded. Evidence-grade *cryptographic* per-agent signing needs the
-  federated (per-agent-store) model and is deferred; the chain is still fully
-  tamper-evident.
+- **Attribution is by metadata** (`agent` field) — queryable, and not signed per
+  agent. The chain as a whole is tamper-evident (`verify`).
 - **Contradictions are surfaced as candidates the agents judge**, not decided by
   the substrate — by design.
 - The companion protocol server reaches `agora` via the installed package; one
   server hosts one commons at a time.
 
 Every claim in this document is backed by a green deterministic test in this
-repo. Run any of them directly — e.g. `python swarm_sim.py` — no extra path
+repo. Run any of them directly — e.g. `python sims/swarm_sim.py` — no extra path
 setup (the engine wheel and the vendored ingest pipeline are all that's needed).

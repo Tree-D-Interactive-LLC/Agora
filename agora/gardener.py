@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .core import AgoraOps, Belief
+from .core import AgoraOps, Belief, store_tau
 
 
 @dataclass
@@ -95,7 +95,10 @@ class Gardener:
         for d in ops.disagreements():
             refutes_pairs.add(frozenset((d.from_id, d.to_id)))
 
-        # possible restatements — geometrically near, not identical, not opposed
+        # possible restatements — geometrically near, not identical, not opposed.
+        # `restate_tau` is written at the reference background and applied at
+        # this store's own (core.store_tau).
+        restate_tau = store_tau(ops.store, restate_tau)
         restate = []
         for i in range(len(beliefs)):
             for j in range(i + 1, len(beliefs)):

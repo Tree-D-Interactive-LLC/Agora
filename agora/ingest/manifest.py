@@ -71,19 +71,8 @@ class IngestManifest:
 
     @classmethod
     def load_or_init(cls, store_path: Path | str, model_id: str) -> "IngestManifest":
-        """Load the manifest from disk, or return a fresh one.
-
-        Also checks for legacy ``.kbmanifest.json`` sidecar and migrates
-        transparently if found.
-        """
+        """Load the manifest from disk, or return a fresh one."""
         p = cls.path_for(store_path)
-
-        # Check for legacy kbmanifest.json
-        if not p.exists():
-            legacy = Path(str(store_path) + ".kbmanifest.json")
-            if legacy.exists():
-                p = legacy
-
         if not p.exists():
             return cls(model_id=model_id)
         try:

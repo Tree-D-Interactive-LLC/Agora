@@ -12,7 +12,7 @@ try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root
 from agora import Agora  # noqa: E402
 
 STORE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stale_test.sfg")

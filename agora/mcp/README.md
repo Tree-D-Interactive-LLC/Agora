@@ -15,7 +15,9 @@ human-facing one; both read the same `.sfg` commons through the same `AgoraOps`.
 | `assert_belief` | write | Commit a finding, attributed. Link `derived_from` / `cites` / `refutes` / `supports`. Returns collisions (others in the same region). |
 | `ingest_source` | write | Bring a document in as citable source passages (chunked by section). |
 | `cite` | write | Attach a source passage to an existing belief. |
-| `consult` | read | What the commons already knows near a subproblem — call before re-deriving. Beliefs only. |
+| `consult` | read | What the commons already knows near a subproblem — call before re-deriving. Beliefs only. `as_of` reads it as it stood at a moment; `since` returns only what is new. |
+| `backstory` | read | What the commons holds about a subject, oldest first — how the question developed, retired beliefs included. |
+| `routes` | read | How one belief led to another: the ways the record runs forward between them, each with the item it goes through. |
 | `find_evidence` | read | Source passages that back (or contradict) a claim — "show me the passage". |
 | `why` | read | A conclusion's full provenance: derivation across agents, source passages at the leaves. |
 | `disagreements` | read | Every open, judged conflict (refutes edges), attributed — the contradiction inbox. |

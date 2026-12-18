@@ -1,17 +1,25 @@
-"""Dump a commons as JSON (beliefs, edges, disagreements) for the workspace seed."""
+"""Dump a commons as JSON (beliefs, sources, edges, disagreements) on stdout.
+
+    python scripts/dump_graph.py <store.sfg> > graph.json
+
+The output is the shape `workspace.html` loads as its data.
+"""
 import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root
 from agora import Agora  # noqa: E402
-
-STORE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                     sys.argv[1] if len(sys.argv) > 1 else "live_swarm.sfg")
 
 
 def main():
-    c = Agora(STORE)
+    if len(sys.argv) != 2:
+        sys.exit("usage: python scripts/dump_graph.py <store.sfg>")
+    store = sys.argv[1]
+    if not os.path.exists(store):
+        sys.exit(f"no such store: {store}")
+
+    c = Agora(store)
     t = c.transcript()
     dis = c.disagreements()
     sources = []

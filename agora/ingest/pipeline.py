@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from .chunker import chunk_markdown
+from .chunker import chunk_markdown, embedding_text
 from .manifest import IngestManifest
 from .preprocess import to_markdown
 
@@ -132,6 +132,7 @@ class IngestPipeline:
         document_id: Optional[str] = None,
         extra_metadata: Optional[dict[str, Any]] = None,
         force: bool = False,
+        occurred_at: Optional[int] = None,
     ) -> IngestReport:
         """Ingest one file into the substrate with re-ingest detection.
 
@@ -230,9 +231,11 @@ class IngestPipeline:
                 "token_count": chunk.token_count,
             }
             import json as _json
-            emb = self._store.encode(chunk.content)
+            # stored verbatim, embedded as prose (chunker.embedding_text)
+            emb = self._store.encode(embedding_text(chunk.content))
             meta_json = _json.dumps(meta) if meta else "{}"
-            frame_id = self._store.put_with_metadata(chunk.content.encode("utf-8"), emb, meta_json)
+            frame_id = self._store.put(chunk.content.encode("utf-8"), emb, metadata=meta_json,
+                                       occurred_at=occurred_at)
             report.frame_ids.append(frame_id)
             report.chunks_committed += 1
 
@@ -270,6 +273,7 @@ class IngestPipeline:
         filename: str = "paste.md",
         extra_metadata: Optional[dict[str, Any]] = None,
         force: bool = False,
+        occurred_at: Optional[int] = None,
     ) -> IngestReport:
         """Ingest raw text content (no file on disk).
 
@@ -349,9 +353,11 @@ class IngestPipeline:
                 "token_count": chunk.token_count,
             }
             import json as _json
-            emb = self._store.encode(chunk.content)
+            # stored verbatim, embedded as prose (chunker.embedding_text)
+            emb = self._store.encode(embedding_text(chunk.content))
             meta_json = _json.dumps(meta) if meta else "{}"
-            frame_id = self._store.put_with_metadata(chunk.content.encode("utf-8"), emb, meta_json)
+            frame_id = self._store.put(chunk.content.encode("utf-8"), emb, metadata=meta_json,
+                                       occurred_at=occurred_at)
             report.frame_ids.append(frame_id)
             report.chunks_committed += 1
 

@@ -12,7 +12,7 @@ try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root
 
 import agora.mcp.server as S  # noqa: E402
 
@@ -58,7 +58,7 @@ crater.
 
 
 def main():
-    for ext in ("", ".gidx", ".lock", ".manifest.json"):
+    for ext in ("", ".lock", ".manifest.json"):
         p = STORE + ext
         if os.path.exists(p):
             os.remove(p)

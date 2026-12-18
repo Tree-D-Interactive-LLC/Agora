@@ -19,9 +19,8 @@ What the substrate gives us, and what this layer only *names*:
 - **A verifiable artifact** — `transcript` is the attributed belief graph;
   `verify` proves the whole collaboration's chain is intact.
 
-v1 attribution is by metadata (`agent` field), queryable but not
-watermark-folded. Evidence-grade per-agent signing needs the federated
-(per-agent-store) model — noted, deferred.
+Attribution is by metadata (the `agent` field): queryable, and not signed
+per agent.
 """
 from __future__ import annotations
 
@@ -29,6 +28,7 @@ import json
 import os
 import os.path as _op
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Optional
 
 
@@ -50,7 +50,7 @@ def _load_engine_dlls() -> None:
 
 
 _load_engine_dlls()
-from seraph import SeraphStore, StoreConfig  # noqa: E402
+from seraph import FrameStatus, SeraphStore, StoreConfig  # noqa: E402
 
 
 REL_DERIVED_FROM = "derived_from"
@@ -58,6 +58,110 @@ REL_SUPPORTS = "supports"
 REL_REFUTES = "refutes"
 REL_CITES = "cites"  # belief -> source chunk (evidence)
 _RELATIONS = (REL_DERIVED_FROM, REL_SUPPORTS, REL_REFUTES, REL_CITES)
+
+# -- similarity thresholds ------------------------------------------------- #
+# Shared by Agora and everything built on it (Ergon, Zetesis).
+#
+# Every search asks the store for its full ranking (tau 0.0) and the threshold
+# is applied to the returned scores, in one place (`live_search`). A threshold
+# is then a statement about relevance only, and the same code applies it
+# whether the hit came from a search or from a direct cosine.
+RETRIEVE_TAU = 0.0
+
+# A similarity threshold cannot be a fixed number, because similarity is
+# relative to what a store holds. A store's background — how alike its
+# unrelated frames are — depends on its content: a single-project commons sits
+# higher than a mixed one, and the level moves as material arrives. A fixed
+# 0.62 stands out on one store and is background noise on another.
+#
+# So every threshold (collision, consult, evidence, restatement, novelty,
+# corroboration) is written as its value on a store whose background is
+# REFERENCE_TAU and is rescaled to the store it is applied to by `store_tau`.
+# 0.5 is what `resolve_tau` returns for a store that has no background of its
+# own yet, so on a new store each threshold is exactly its written value and it
+# starts to move as the store fills.
+REFERENCE_TAU = 0.5
+
+# Writes between calls to `fixup_warp()`, which refreshes the store's persisted
+# calibration when it has drifted. The single writer makes the call.
+RECALIBRATE_EVERY = 32
+
+
+def store_tau(store, tau: float) -> float:
+    """Rescale a threshold written at REFERENCE_TAU to `store`'s background.
+
+    The threshold keeps its place in the headroom between the background and
+    1.0: `loose + (tau - ref) / (1 - ref) * (1 - loose)`, where `loose` is the
+    store's own background similarity, `resolve_tau("loose")`. At loose = 0.5
+    it is the identity; 0.62 becomes 0.70 at loose 0.60 and 0.89 at loose 0.85.
+    A threshold below the reference (consult 0.45) lands the same fraction
+    below the store's background.
+    """
+    try:
+        loose = float(store.resolve_tau("loose"))
+    except Exception:
+        return tau
+    if not 0.0 < loose < 1.0:
+        return tau
+    return loose + (tau - REFERENCE_TAU) / (1.0 - REFERENCE_TAU) * (1.0 - loose)
+
+
+def to_time(when) -> Optional[int]:
+    """A point in time as the store takes it: microseconds since the epoch.
+
+    Accepts None, an aware `datetime`, an ISO-8601 string with an offset
+    ("2026-11-05T14:00:00Z"), or epoch microseconds. A naive datetime has no
+    defined instant and is refused.
+    """
+    if when is None:
+        return None
+    if isinstance(when, bool):
+        raise ValueError("a time must be a datetime, an ISO-8601 string or epoch microseconds")
+    if isinstance(when, (int, float)):
+        return int(when)
+    if isinstance(when, str):
+        text = when.strip()
+        if text.lstrip("-").isdigit():
+            return int(text)
+        when = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
+    if isinstance(when, datetime):
+        if when.tzinfo is None:
+            raise ValueError("a time must carry a timezone (a naive datetime has no defined instant)")
+        return int(when.timestamp() * 1_000_000)
+    raise ValueError("a time must be a datetime, an ISO-8601 string or epoch microseconds")
+
+
+def live_at(store, frame_id: str, when: int) -> bool:
+    """Was this frame live at `when`? It was unless it had been retired by then
+    (`lifecycle` records when a frame was superseded)."""
+    retired = store.lifecycle(frame_id).retired
+    return retired is None or retired.committed_at > when
+
+
+def live_search(store, query, k: int, tau: float, *, as_of=None, since=None,
+                occurred=None) -> list:
+    """The store's `k` best live hits for `query` that score at least `tau`.
+
+    `query` is an embedding or text. The store is searched at `RETRIEVE_TAU`
+    and `tau` is applied to the returned scores. Superseded frames are not
+    returned; frames filed under them are.
+
+    Time, each bound a `to_time` value:
+
+    - `since` — only frames written at or after it.
+    - `as_of` — the store as it stood then: only frames written by that time,
+      and live AT that time, so a frame retired later is returned.
+    - `occurred` — `(after, before)` on when the content happened (the
+      `occurred_at` given when it was written; a frame without one is placed
+      by when it was written).
+    """
+    as_of, since = to_time(as_of), to_time(since)
+    kw = {}
+    if as_of is not None or since is not None:
+        kw["committed"] = (since, as_of)
+    if occurred is not None:
+        kw["occurred"] = (to_time(occurred[0]), to_time(occurred[1]))
+    return [h for h in store.search(query, k, RETRIEVE_TAU, **kw) if h.score >= tau]
 
 
 @dataclass
@@ -70,6 +174,17 @@ class Belief:
     score: float = 0.0            # cosine to a query, when returned from consult
     kind: str = "belief"          # "belief" for Agora; work kinds for Ergon
     meta: dict = field(default_factory=dict)  # full frame metadata
+    superseded: bool = False      # retired/resolved; only surfaced on the audit path
+    occurred_at: Optional[int] = None  # when the content happened, if the author said (µs)
+
+
+@dataclass
+class Route:
+    """One way the record leads from one item to another."""
+    reached: bool
+    steps: list                      # the Beliefs / Sources along it, in order
+    bridge: Optional[object] = None  # the item this way goes THROUGH; None for the direct way
+    stretch: float = 0.0             # how far the route wanders: 1.0 is direct, higher is looser
 
 
 @dataclass
@@ -104,6 +219,9 @@ class Source:
     text: str            # as stored (chunker prepends the heading path for retrieval)
     passage: str = ""    # body only — heading lines stripped, for quoting
     score: float = 0.0   # cosine to a query, when returned from evidence_for
+    superseded: bool = False  # a re-ingest replaced this passage — cite is stale
+    timestamp: int = 0        # when it was written (µs)
+    occurred_at: Optional[int] = None  # when its content happened, if stated (µs)
 
 
 @dataclass
@@ -145,7 +263,7 @@ class AgoraOps:
     def _ensure_relations(self) -> None:
         """Idempotently declare the belief-graph relations. WRITE path only.
 
-        `store.declare_relation` appends a decl sentinel on every call, so we
+        `store.declare_relation` writes to the store on every call, so we
         check `list_relations()` first and only declare the missing ones —
         never call this from a read path.
         """
@@ -165,15 +283,22 @@ class AgoraOps:
         return Agent(self, agent_id)
 
     # -- frame helpers --------------------------------------------------- #
-    def _belief(self, fid: str, score: float = 0.0) -> Optional[Belief]:
+    def _belief(self, fid: str, score: float = 0.0,
+                include_superseded: bool = False) -> Optional[Belief]:
         f = self.store.get_frame(fid)
         if f is None:
+            return None
+        # Retired/resolved beliefs are off the live surface. `search` already
+        # excludes them in the engine; the full-scan path has to check too, or
+        # `retire`/`resolve` would be invisible to gardener/transcript and a
+        # superseded belief would resurface as a "duplicate" of its successor.
+        if not include_superseded and f.status == FrameStatus.Superseded:
             return None
         try:
             meta = json.loads(f.metadata_json or "{}")
         except json.JSONDecodeError:
             meta = {}
-        # No `kind` → a structural frame (genesis/system/relation sentinel), not a
+        # No `kind` → a structural frame (genesis, system, relation declaration), not a
         # belief. Must NOT default to "belief" or those get counted / leak into reads.
         if meta.get("kind") not in self.BELIEF_KINDS:
             return None
@@ -187,18 +312,26 @@ class AgoraOps:
             score=score,
             kind=meta.get("kind", "belief"),
             meta=meta,
+            superseded=(f.status == FrameStatus.Superseded),
+            occurred_at=getattr(f, "occurred_at", None),
         )
 
-    def belief_ids(self) -> list[str]:
+    def belief_ids(self, include_superseded: bool = False) -> list[str]:
         out = []
         for fid in self.store.frame_ids():
-            if self._belief(fid) is not None:
+            if self._belief(fid, include_superseded=include_superseded) is not None:
                 out.append(fid)
         return out
 
-    def _source(self, fid: str, score: float = 0.0) -> Optional[Source]:
+    def _source(self, fid: str, score: float = 0.0,
+                include_superseded: bool = False) -> Optional[Source]:
         f = self.store.get_frame(fid)
         if f is None:
+            return None
+        # Superseded chunks (a re-ingested document's old text) stay citable for
+        # audit but are not live evidence. `stale_citations` finds them by
+        # scanning status directly, so it is unaffected by this filter.
+        if not include_superseded and f.status == FrameStatus.Superseded:
             return None
         try:
             meta = json.loads(f.metadata_json or "{}")
@@ -219,16 +352,22 @@ class AgoraOps:
             heading_path=meta.get("heading_path", []) or [],
             chunk_index=int(meta.get("chunk_index", 0)),
             text=text, passage=passage, score=score,
+            superseded=(f.status == FrameStatus.Superseded),
+            timestamp=int(f.timestamp), occurred_at=getattr(f, "occurred_at", None),
         )
 
-    def _search_frames(self, query: str, k: int, tau: float) -> list[tuple[str, float]]:
+    def _search_frames(self, query: str, k: int, tau: float, *, as_of=None, since=None,
+                       occurred=None) -> list[tuple[str, float]]:
         """Retrieve the topical neighbourhood, over-fetched. Callers filter by
         `kind` — the commons holds beliefs AND (more numerous) source chunks in
-        one geometry (sources_tier §5), so over-fetch before selecting one
+        one geometry, so over-fetch before selecting one
         population."""
         emb = self.store.encode(query)
         fetch = min(200, max(k * 5, k + 40))
-        return [(h.frame_id, h.score) for h in self.store.search(emb, fetch, tau)]
+        floor = store_tau(self.store, tau)   # `tau` is written at REFERENCE_TAU
+        return [(h.frame_id, h.score)
+                for h in live_search(self.store, emb, fetch, floor, as_of=as_of,
+                                     since=since, occurred=occurred)]
 
     def _is_superseded(self, fid: str) -> bool:
         from seraph import FrameStatus
@@ -249,15 +388,17 @@ class AgoraOps:
         kind: str = "belief",
         meta: Optional[dict] = None,
         collide: bool = True,
+        occurred_at=None,
     ) -> tuple[str, list[Collision]]:
         self._ensure_relations()  # write path — declare graph relations if missing
         emb = self.store.encode(claim)
         m = {"kind": kind, "agent": agent, "confidence": confidence}
         if meta:
             m.update(meta)
-        bid = self.store.put_with_metadata(
-            claim.encode("utf-8"), emb, json.dumps(m)
-        )
+        # `occurred_at` is when the claim's content happened, if that is not now.
+        # The store records when it was written regardless; the two are separate.
+        bid = self.store.put(claim.encode("utf-8"), emb, metadata=json.dumps(m),
+                             occurred_at=to_time(occurred_at))
         for d in derived_from or []:
             self.store.assert_relation(bid, d, REL_DERIVED_FROM, 1.0)
         for s in supports or []:
@@ -272,7 +413,8 @@ class AgoraOps:
     def _collisions(
         self, bid: str, emb: list[float], agent: str, tau: float = 0.60, k: int = 8
     ) -> list[Collision]:
-        hits = self.store.search(emb, k, tau)
+        # `tau` is written at REFERENCE_TAU; +1 because the belief finds itself
+        hits = live_search(self.store, emb, k + 1, store_tau(self.store, tau))
         out: list[Collision] = []
         for h in hits:
             if h.frame_id == bid:
@@ -292,13 +434,22 @@ class AgoraOps:
         return out
 
     def consult(
-        self, context: str, k: int = 8, tau: float = 0.50, exclude_agent: Optional[str] = None
+        self, context: str, k: int = 8, tau: float = 0.50, exclude_agent: Optional[str] = None,
+        *, as_of=None, since=None, occurred=None,
     ) -> list[Belief]:
         """What does the commons already know near this subproblem? Beliefs
         only — source chunks in the same geometry are filtered out."""
         out: list[Belief] = []
-        for fid, score in self._search_frames(context, k, tau):
-            b = self._belief(fid, score=score)
+        # Time (each a datetime, ISO-8601 string or epoch microseconds; see `to_time`):
+        #   as_of    the commons as it stood then — what was live at that moment,
+        #            including beliefs that have been retired since
+        #   since    only what was written at or after then
+        #   occurred (after, before) on when the content HAPPENED, as its author
+        #            stated; a belief with no stated time is placed by when it
+        #            was written
+        for fid, score in self._search_frames(context, k, tau, as_of=as_of, since=since,
+                                              occurred=occurred):
+            b = self._belief(fid, score=score, include_superseded=as_of is not None)
             if b is None:
                 continue
             if exclude_agent is not None and b.agent == exclude_agent:
@@ -332,14 +483,85 @@ class AgoraOps:
             )
         return collisions, judged
 
+    # -- the record, read as a record ------------------------------------ #
+    def _item(self, fid: str):
+        """A belief or a source by id, retired or not; None for a structural frame."""
+        return (self._belief(fid, include_superseded=True)
+                or self._source(fid, include_superseded=True))
+
+    def _endpoint(self, x: str) -> Optional[str]:
+        """An endpoint given as an id, or as text standing for the item that fits it best."""
+        try:
+            if self.store.get_frame(x) is not None:
+                return x
+        except Exception:
+            pass
+        # a description may point at something since retired: it is still on the record
+        hits = self.store.search(self.store.encode(x), 1, RETRIEVE_TAU, include_superseded=True)
+        return hits[0].frame_id if hits else None
+
+    def backstory(self, context: str, k: int = 20, tau: float = 0.45, *, as_of=None,
+                  since=None) -> list:
+        """What the record holds about a subject, OLDEST FIRST — the arc that led
+        to where things stand, where `consult` gives what is most relevant now.
+        Beliefs and sources both, retired ones included (each says so). Read it
+        to catch up on a subject before working on it. `tau` is the relevance
+        bar, written and rescaled like every other threshold.
+
+        It is the same search `consult` runs, asked for retired frames as well
+        and for the result in the order things happened (`order="oldest"`:
+        by when the content happened where that was stated, else when it was
+        written)."""
+        as_of, since = to_time(as_of), to_time(since)
+        kw = {"committed": (since, as_of)} if (as_of is not None or since is not None) else {}
+        floor = store_tau(self.store, tau)
+        hits = self.store.search(self.store.encode(context), max(k * 3, k + 20), RETRIEVE_TAU,
+                                 include_superseded=True, order="oldest", **kw)
+        out = []
+        for h in hits:
+            if h.score < floor:
+                continue
+            item = self._item(h.frame_id)
+            if item is not None:
+                out.append(item)
+        return out[:k]
+
+    def routes(self, a: str, b: str, max_routes: int = 5, *, as_of=None) -> list[Route]:
+        """How `a` led to `b`: the distinct ways the record runs FORWARD from one
+        to the other, each with the item it goes through. Each end is an id, or
+        text standing for the item that fits it best. An empty list means the
+        record holds no line from `a` to `b` — which is itself an answer.
+
+        These are routes over what each item attached to when it was written, so
+        they show how the work actually unfolded, not what anyone declared;
+        `why` reads the declared derivation."""
+        ia, ib = self._endpoint(a), self._endpoint(b)
+        if ia is None or ib is None or ia == ib:
+            return []
+        out = []
+        for c in self.store.connections(ia, ib, max_routes, True, True, as_of=to_time(as_of)):
+            chain = c.chain
+            if not chain.reached:
+                continue
+            steps = [it for it in (self._item(f) for f in chain.frame_ids) if it is not None]
+            out.append(Route(reached=True, steps=steps,
+                             bridge=self._item(c.bridge) if c.bridge else None,
+                             stretch=float(chain.coherence.stretch)))
+        return out
+
     def why(self, belief_id: str, _depth: int = 0, _seen: Optional[set] = None) -> Optional[Provenance]:
         """Walk the derivation graph across all agents."""
         if _seen is None:
             _seen = set()
-        if belief_id in _seen or _depth > 12:
+        if belief_id in _seen or _depth > 40:  # cycle guard; _seen does the real work
             return None
         _seen.add(belief_id)
-        b = self._belief(belief_id)
+        # Provenance is the audit surface: a conclusion that was derived from a
+        # belief its author later superseded (a revised spec, a withdrawn
+        # claim) still rests on it historically. Dropping the node would cut
+        # the tree and lose the passages beneath it; `Belief.superseded` lets
+        # report() mark it instead. (Same rule as superseded passages below.)
+        b = self._belief(belief_id, include_superseded=True)
         if b is None:
             return None
         prov = Provenance(belief=b)
@@ -352,7 +574,12 @@ class AgoraOps:
             if sb is not None:
                 prov.supports.append(sb)
         for hit in self.store.structural_neighbors(belief_id, [REL_CITES], "outgoing"):
-            s = self._source(hit.frame_id)
+            # Provenance is the audit surface: show what the belief actually
+            # rests on, including passages a re-ingest has since superseded.
+            # Dropping them would render a cited conclusion as unevidenced.
+            # `Source.superseded` lets the caller mark it; `stale_citations`
+            # is the signal that it needs re-citing.
+            s = self._source(hit.frame_id, include_superseded=True)
             if s is not None:
                 prov.cites.append(s)  # evidence leaf — a quotable passage
         return prov
@@ -402,7 +629,11 @@ class AgoraOps:
         sims = [_cos(embs[i], embs[j]) for i in range(len(embs)) for j in range(i + 1, len(embs))]
         coh = sum(sims) / len(sims)
         agents = {b.agent for b in beliefs}
-        reading = "converging" if coh >= 0.70 else "contested" if coh >= 0.55 else "fragmenting"
+        # the bands are written at REFERENCE_TAU, like every threshold here
+        converging = store_tau(self.store, 0.70)
+        contested = store_tau(self.store, 0.55)
+        reading = ("converging" if coh >= converging
+                   else "contested" if coh >= contested else "fragmenting")
         return {"n_beliefs": len(beliefs), "n_agents": len(agents),
                 "coherence": round(coh, 3), "reading": reading}
 
@@ -445,6 +676,7 @@ class AgoraOps:
         uri: Optional[str] = None,
         is_text: bool = True,
         document_id: Optional[str] = None,
+        occurred_at=None,
     ) -> SourceDoc:
         """Ingest a document into the commons as `source` chunks (kind="source").
 
@@ -459,7 +691,7 @@ class AgoraOps:
         # revised document supersede its prior chunks — which self-drives
         # stale_citations() for any belief that cited them. Without a path,
         # every ingest is treated as fresh (manifest=None). The pipeline commits
-        # via store.encode + store.put_with_metadata, so the store is the committer.
+        # via store.encode + store.put(metadata=...), so the store is the committer.
         manifest = self._manifest
         if manifest is None and self._store_path is not None:
             from .ingest import IngestManifest
@@ -469,10 +701,12 @@ class AgoraOps:
         extra = {"kind": "source", "doc_title": title, "uri": uri or ""}
         if is_text:
             rep = pipe.ingest_text(
-                content, document_id=document_id or title, extra_metadata=extra)
+                content, document_id=document_id or title, extra_metadata=extra,
+                occurred_at=to_time(occurred_at))
         else:
             rep = pipe.ingest_file(
-                content, document_id=document_id, extra_metadata=extra)
+                content, document_id=document_id, extra_metadata=extra,
+                occurred_at=to_time(occurred_at))
 
         # Chunks the re-ingest replaced are superseded in the store, so beliefs
         # citing them surface as stale — the maintenance loop self-drives.
@@ -498,13 +732,15 @@ class AgoraOps:
         self._ensure_relations()
         self.store.assert_relation(belief_id, chunk_id, REL_CITES, float(strength))
 
-    def evidence_for(self, query: str, k: int = 8, tau: float = 0.50) -> list[Source]:
+    def evidence_for(self, query: str, k: int = 8, tau: float = 0.50, *, as_of=None,
+                     since=None, occurred=None) -> list[Source]:
         """Suggested citations — source chunks geometrically near a claim.
         The 'find the passages that support this' affordance, from shared
         geometry (no edge required)."""
         out: list[Source] = []
-        for fid, score in self._search_frames(query, k, tau):
-            s = self._source(fid, score=score)
+        for fid, score in self._search_frames(query, k, tau, as_of=as_of, since=since,
+                                              occurred=occurred):
+            s = self._source(fid, score=score, include_superseded=as_of is not None)
             if s is None:
                 continue
             out.append(s)
@@ -592,18 +828,24 @@ class AgoraOps:
             tree_ids.add(p.belief.id)
             if not is_root:
                 indent = "    " * (depth - 1)
+                # A superseded step is still part of the derivation's history,
+                # but a reader must not mistake it for a live claim.
+                old = " ⚠ *superseded*" if p.belief.superseded else ""
                 reasoning.append(
-                    f"{indent}- **{p.belief.agent}** — {p.belief.claim}{cite_marks(p.cites)}")
+                    f"{indent}- **{p.belief.agent}** — {p.belief.claim}{cite_marks(p.cites)}{old}")
             for ch in p.derived_from:
                 walk(ch, depth + 1, False)
 
         walk(prov, 0, True)
         root_marks = cite_marks(prov.cites)
+        if prov.belief.superseded:
+            root_marks += " ⚠ *this belief has been superseded*"
 
         dis = [d for d in self.disagreements()
                if d.from_id in tree_ids or d.to_id in tree_ids]
         contributors = sorted({b.agent for b in
-                               (self._belief(i) for i in tree_ids) if b})
+                               (self._belief(i, include_superseded=True)
+                                for i in tree_ids) if b})
         ok, _ = self.verify()
 
         L: list = []
@@ -637,7 +879,10 @@ class AgoraOps:
             for i, s in enumerate(refs, 1):
                 sec = s.heading_path[-1] if s.heading_path else ""
                 loc = f" — {sec}" if sec else ""
-                L.append(f"{i}. **{s.doc_title}**{loc}. “{s.passage[:320].strip()}…”")
+                # A superseded passage still backs the claim historically, but a
+                # reader must not mistake it for current evidence.
+                stale = " ⚠ *superseded — re-cite*" if s.superseded else ""
+                L.append(f"{i}. **{s.doc_title}**{loc}. “{s.passage[:320].strip()}…”{stale}")
             L.append("")
         L.append("---")
         L.append("")
@@ -665,7 +910,7 @@ class Agora(AgoraOps):
     ) -> None:
         self.path = path
         if reset:
-            for ext in ("", ".gidx", ".manifest.json", ".lock"):
+            for ext in ("", ".manifest.json", ".lock"):
                 p = path + ext
                 if os.path.exists(p):
                     os.remove(p)
@@ -673,12 +918,26 @@ class Agora(AgoraOps):
             store = SeraphStore.open(path)
         else:
             cfg = StoreConfig(model_id=model_id)
-            cfg.format_version = 3
             # Small commons: let regions form quickly, no age gate.
             cfg.eigen_threshold = 3
             cfg.eigen_min_age_s = 0.0
             store = SeraphStore.create(path, cfg, [], None)
         super().__init__(store, store_path=path)  # enables manifest-tracked ingest
+        self._writes = 0
+
+    def wrote(self) -> None:
+        """Tell the commons a write just landed. The owning process calls this
+        after each mutating operation; on the first and every
+        `RECALIBRATE_EVERY`th it calls `fixup_warp()`, which refreshes the
+        store's persisted calibration if it has drifted — the background every
+        threshold is scaled against (`store_tau`). Never called on open, so a
+        commons that is only read is never written to."""
+        if self._writes % RECALIBRATE_EVERY == 0:
+            try:
+                self.store.fixup_warp()
+            except Exception:
+                pass   # calibration must never fail a write
+        self._writes += 1
 
     def close(self) -> None:
         self.store.close()
